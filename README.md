@@ -14,6 +14,8 @@ CottonIQ is a full-stack data and ML platform for cotton commodity markets. It h
 
 3. **Streamlit Dashboard** — A five-view interactive dashboard connects live to the database and presents pipeline data, COT positioning, yarn prices, Cotlook index data, and model predictions in one place.
 
+> **What is in this repository:** the ingestion pipelines (CCF web platform, Cotlook PDFs, CFTC COT reports, cotton futures open interest). The USDA export-sales pipeline, the XGBoost models and the Streamlit dashboard are described below for context, but their code is not included here.
+
 ---
 
 ## System Overview
@@ -51,7 +53,7 @@ CottonIQ is a full-stack data and ML platform for cotton commodity markets. It h
 
 ---
 
-## Machine Learning
+## Machine Learning *(not included in this repository)*
 
 ### Two XGBoost Models
 
@@ -97,7 +99,7 @@ Cotton is a deeply seasonal market. The USDA marketing year runs August–July, 
 
 ---
 
-## Streamlit Dashboard
+## Streamlit Dashboard *(not included in this repository)*
 
 The dashboard has five views, all reading live from PostgreSQL:
 
@@ -113,7 +115,7 @@ The dashboard has five views, all reading live from PostgreSQL:
 
 ## Data Pipeline Components
 
-### 1. `usda_cotton_pipeline.py` — USDA FAS API
+### 1. USDA FAS API pipeline *(not included in this repository)*
 
 Fetches weekly U.S. cotton export sales from the USDA Foreign Agricultural Service API.
 
@@ -128,7 +130,7 @@ Fetches weekly U.S. cotton export sales from the USDA Foreign Agricultural Servi
 
 ---
 
-### 2. `cotlook_pdf_parser.py` — Adaptive PDF Extractor
+### 2. `cotlook/extracter.py` + `cotlook/appending.py` — Adaptive PDF Extractor
 
 Extracts cotton price data from Cotlook's market report PDFs — handling documents going back to 2006 without manual configuration.
 
@@ -138,12 +140,14 @@ Extracts cotton price data from Cotlook's market report PDFs — handling docume
 - Excludes long-staple varieties from the compositions table
 - Produces two DataFrames: `compositions` and `other` (China Cotton Index, KCA Spot, CEPEA, etc.)
 - Cleans space-separated numbers (`1 432` → `1432.0`) and validates shipment code format
+- `appending.py` writes both tables to Excel and inserts them into PostgreSQL (`cotlook_growth`, `cotlook_indices`)
 
 ---
 
-### 3. `ccf_scraper.py` — Selenium Web Bot
+### 3. `CCF/` — Selenium Web Automation
 
-Automates the CCF Group platform to extract global yarn price data.
+Automates the CCF Group platform (a subscription data service, accessed with the client's own account) to extract market data. Three incremental jobs:
+`price_incremental.py` (yarn prices), `inventory_incremental.py` (inventory) and `operates_increental.py` (mill operating rates).
 
 - Headless Chrome (Firefox fallback) on Ubuntu
 - Authenticates, navigates to ECharts dashboards, extracts 70+ yarn series via JS injection
@@ -154,7 +158,7 @@ Automates the CCF Group platform to extract global yarn price data.
 
 ---
 
-### 4. `cot_ingestion.py` — CFTC COT Reports
+### 4. `CFTC/cot_ingestion.py` — CFTC COT Reports
 
 Ingests Commitments of Traders reports from the CFTC.
 
@@ -164,11 +168,12 @@ Ingests Commitments of Traders reports from the CFTC.
 
 ---
 
-### 5. `contract_codes.py` — Futures Contract Metadata
+### 5. `cotton_continues/ct1-ct6.py` — Futures Open Interest (CT1–CT6)
 
-- Calculates First Notice Dates for the next 6 active cotton futures contracts
-- Accounts for US federal holidays (MLK Day, Presidents Day, Memorial Day, Labor Day, Columbus Day, Veterans Day, Thanksgiving, Christmas, New Year's)
-- Inserts only net-new contracts
+- Collects open interest for the six nearest cotton futures contracts (CT1–CT6)
+- Converts contract month codes to continuous CT symbols
+- Calculates First Notice Dates, accounting for US federal holidays (`holidays`, business-day offsets)
+- Loads to staging and logs every run to the shared `cron_jobs_logs` table
 
 ---
 
@@ -239,8 +244,8 @@ SELECT
 | Category | Tools |
 |---|---|
 | Language | Python 3.x |
-| ML | XGBoost, scikit-learn |
-| Dashboard | Streamlit, Plotly |
+| ML *(not in repo)* | XGBoost, scikit-learn |
+| Dashboard *(not in repo)* | Streamlit, Plotly |
 | HTTP / APIs | `requests` |
 | PDF Parsing | `pdfplumber`, `re` |
 | Web Automation | `selenium`, Chrome/Firefox, `pyvirtualdisplay` |
@@ -257,34 +262,33 @@ SELECT
 ## Project Structure
 
 ```
-cottoniq/
-├── pipelines/
-│   ├── usda_cotton_pipeline.py     # USDA FAS API · incremental load · mat. view refresh
-│   ├── cotlook_pdf_parser.py       # Adaptive PDF extractor · 5 structure types
-│   ├── ccf_scraper.py              # Selenium bot · ECharts JS · 70+ yarn features
-│   ├── cot_ingestion.py            # CFTC COT reports · column normalisation · bulk load
-│   └── contract_codes.py           # Futures contract metadata · holiday-aware FND
-├── models/
-│   ├── feature_engineering.py      # Lag, rolling, COT, seasonal feature construction
-│   ├── price_model.py              # XGBoost price prediction · training + inference
-│   ├── open_interest_model.py      # XGBoost OI prediction · training + inference
-│   └── saved/                      # Serialised model artefacts (.json / .pkl)
-├── dashboard/
-│   ├── app.py                      # Streamlit entry point · 5 views
-│   └── views/
-│       ├── price_predictions.py    # Actual vs predicted price chart
-│       ├── oi_predictions.py       # Open interest forecast chart
-│       ├── export_sales.py         # USDA pipeline + Shipment % KPI
-│       ├── cot_report.py           # COT positioning visualisation
-│       └── yarn_cotlook.py         # CCF yarn + Cotlook index charts
-├── sql/
-│   ├── materialized_view.sql       # 8-CTE analytics view DDL
-│   ├── schema_staging.sql
-│   └── schema_prod.sql
-├── .env.example
+CottonIQ/
+├── CCF/
+│   ├── price_incremental.py        # Selenium · ECharts JS extraction · 70+ yarn price series · upsert
+│   ├── inventory_incremental.py    # Selenium · inventory series · incremental load
+│   └── operates_increental.py      # Selenium · mill operating rates · incremental load
+├── cotlook/
+│   ├── extracter.py                # Adaptive PDF extractor · 5 structure types · 20+ growths
+│   └── appending.py                # Excel export + PostgreSQL insert
+├── CFTC/
+│   └── cot_ingestion.py            # CFTC COT reports · column normalisation · bulk load
+├── cotton_continues/
+│   └── ct1-ct6.py                  # CT1–CT6 futures open interest · holiday-aware FND
+├── index.html                      # Project showcase page (GitHub Pages)
 ├── requirements.txt
+├── .env.example
 └── README.md
 ```
+
+## Setup
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env      # fill in database and CCF account settings
+python CFTC/cot_ingestion.py
+```
+
+Credentials are read only from environment variables; none are stored in the code. The Selenium jobs expect Chrome or Firefox and run headless on Ubuntu (`pyvirtualdisplay`).
 
 ---
 
